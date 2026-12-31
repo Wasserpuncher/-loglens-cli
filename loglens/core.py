@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import sys
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Iterable, Optional, TextIO, Dict, List
 
@@ -16,6 +16,7 @@ class LogStats:
     last_timestamp: Optional[datetime]
     top_messages: List[tuple]
     source_counts: Dict[str, int]
+    _message_counts: Counter = field(default_factory=Counter, repr=False, compare=False)
 
 
 LOGLEVEL_PATTERN = re.compile(r"\b(INFO|WARN|WARNING|ERROR|DEBUG|CRITICAL)\b")
@@ -79,7 +80,7 @@ def normalize_message(line: str) -> str:
     return tmp or "<empty>"
 
 
-def analyze_stream(stream: Iterable[str]) -> LogStats:
+def analyze_stream(stream: Iterable[str], top_n: int = 5) -> LogStats:
     total_lines = 0
     level_counts: Counter = Counter()
     message_counter: Counter = Counter()
@@ -115,9 +116,10 @@ def analyze_stream(stream: Iterable[str]) -> LogStats:
         msg = normalize_message(line)
         message_counter[msg] += 1
 
-    top_messages = message_counter.most_common(5)
+    top_messages = message_counter.most_common(top_n)
 
     return LogStats(
+        _message_counts=message_counter,
         total_lines=total_lines,
         level_counts=dict(level_counts),
         first_timestamp=first_ts,
@@ -127,27 +129,27 @@ def analyze_stream(stream: Iterable[str]) -> LogStats:
     )
 
 
-def analyze_files(paths: Optional[list[str]] = None) -> LogStats:
+def analyze_files(paths: Optional[list[str]] = None, top_n: int = 5) -> LogStats:
     if not paths:
         # stdin
-        return analyze_stream(sys.stdin)
+        return analyze_stream(sys.stdin, top_n)
 
     combined_stats: Optional[LogStats] = None
 
     for path in paths:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
-            stats = analyze_stream(f)
+            stats = analyze_stream(f, top_n)
 
         if combined_stats is None:
             combined_stats = stats
         else:
-            combined_stats = merge_stats(combined_stats, stats)
+            combined_stats = merge_stats(combined_stats, stats, top_n)
 
     assert combined_stats is not None
     return combined_stats
 
 
-def merge_stats(a: LogStats, b: LogStats) -> LogStats:
+def merge_stats(a: LogStats, b: LogStats, top_n: int = 5) -> LogStats:
     level_counts = defaultdict(int, a.level_counts)
     for k, v in b.level_counts.items():
         level_counts[k] += v
@@ -156,9 +158,9 @@ def merge_stats(a: LogStats, b: LogStats) -> LogStats:
     for k, v in b.source_counts.items():
         source_counts[k] += v
 
-    message_counter = Counter(dict(a.top_messages))
-    message_counter.update(dict(b.top_messages))
-    top_messages = message_counter.most_common(5)
+    message_counter = Counter(a._message_counts or dict(a.top_messages))
+    message_counter.update(b._message_counts or dict(b.top_messages))
+    top_messages = message_counter.most_common(top_n)
 
     first_ts = a.first_timestamp
     if b.first_timestamp and (not first_ts or b.first_timestamp < first_ts):
@@ -169,6 +171,7 @@ def merge_stats(a: LogStats, b: LogStats) -> LogStats:
         last_ts = b.last_timestamp
 
     return LogStats(
+        _message_counts=message_counter,
         total_lines=a.total_lines + b.total_lines,
         level_counts=dict(level_counts),
         first_timestamp=first_ts,

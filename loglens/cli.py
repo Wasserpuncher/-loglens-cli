@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import asdict
+from dataclasses import fields
 
 from .core import analyze_files
 
@@ -70,11 +70,12 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
 
-    stats = analyze_files(args.files)
+    stats = analyze_files(args.files, top_n=args.top)
 
     if args.format == "json":
         # Dataclasses in dict konvertieren, Timestamps in ISO-Strings
-        data = asdict(stats)
+        data = {field.name: getattr(stats, field.name) for field in fields(stats)
+                if field.name != "_message_counts"}
         if stats.first_timestamp:
             data["first_timestamp"] = stats.first_timestamp.isoformat()
         if stats.last_timestamp:
